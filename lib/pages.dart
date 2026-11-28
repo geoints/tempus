@@ -12,8 +12,8 @@ import 'archive_covers.dart';
 import 'design.dart';
 import 'editor.dart';
 import 'export.dart';
-import 'film_camera.dart';
 import 'goals.dart';
+import 'personal_design.dart';
 import 'records.dart';
 import 'store.dart';
 
@@ -255,6 +255,10 @@ class _TodayPageState extends State<TodayPage> {
                 ],
               ],
             ),
+          ),
+          PersonalLinks(
+            openGym: () => context.push('/today/gym'),
+            openWardrobe: () => context.push('/today/wardrobe'),
           ),
           OutlinedButton.icon(
             onPressed: () => context.go('/plan/schedule'),
@@ -1101,12 +1105,6 @@ class _ArchivePageState extends State<ArchivePage> {
               icon: const Icon(Icons.add),
             ),
           ),
-          if (!finance)
-            FilledButton.tonalIcon(
-              onPressed: () => openFilmCamera(context),
-              icon: const Icon(Icons.photo_camera_outlined),
-              label: const Text('Открыть камеру'),
-            ),
           Center(
             child: SegmentedButton<bool>(
               segments: const [

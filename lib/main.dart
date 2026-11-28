@@ -8,6 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'design.dart';
+import 'gym.dart';
+import 'wardrobe.dart';
 import 'pages.dart';
 import 'profile.dart';
 import 'schedule.dart';
@@ -65,7 +67,17 @@ final router = GoRouter(
       branches: [
         StatefulShellBranch(
           routes: [
-            GoRoute(path: '/today', builder: (_, _) => const TodayPage()),
+            GoRoute(
+              path: '/today',
+              builder: (_, _) => const TodayPage(),
+              routes: [
+                GoRoute(path: 'gym', builder: (_, _) => const GymPage()),
+                GoRoute(
+                  path: 'wardrobe',
+                  builder: (_, _) => const WardrobePage(),
+                ),
+              ],
+            ),
           ],
         ),
         StatefulShellBranch(

@@ -10,7 +10,6 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:tempus/design.dart';
 import 'package:tempus/export.dart';
 import 'package:tempus/main.dart';
-import 'package:tempus/photography.dart';
 import 'package:tempus/records.dart';
 import 'package:tempus/store.dart';
 
@@ -105,67 +104,108 @@ void main() {
     },
   );
 
+  test('Обложка из базы v1 переносится и остаётся редактируемой', () async {
+    final original = Uint8List.fromList([10, 20, 30]);
+    final row = Record(
+      id: 7,
+      kind: Kind.theatre,
+      title: 'Походы',
+      date: DateTime(2026, 9, 4),
+    );
+    final db = TempusDatabase(
+      NativeDatabase.memory(
+        setup: (db) {
+          db.execute(
+            'CREATE TABLE records (id INTEGER PRIMARY KEY, payload TEXT NOT NULL, photo TEXT)',
+          );
+          db.execute(
+            'CREATE TABLE settings (id INTEGER PRIMARY KEY, name TEXT NOT NULL, history TEXT NOT NULL)',
+          );
+          db.execute(
+            'INSERT INTO records (id, payload, photo) VALUES (?, ?, ?)',
+            [row.id, jsonEncode(row.toJson()), base64Encode(original)],
+          );
+          db.execute('PRAGMA user_version = 1');
+        },
+      ),
+    );
+    addTearDown(db.close);
+    expect((await db.read()).records.single.hasPhoto, isTrue);
+    expect(await db.cover(7), original);
+    expect(await db.photo(7), isNull);
+    await db.customStatement(
+      'INSERT INTO album_photos (record_id, content, is_cover) VALUES (?, ?, 0)',
+      [
+        7,
+        Uint8List.fromList([99]),
+      ],
+    );
+    await db.put(row);
+    expect(await db.cover(7), original);
+    final newBytes = Uint8List.fromList([40, 50, 60]);
+    await db.put(
+      Record.fromJson({...row.toJson(), 'photo': base64Encode(newBytes)}),
+    );
+    expect(await db.cover(7), newBytes);
+    await db.put(row, clearCover: true);
+    expect(await db.cover(7), isNull);
+    expect((await db.read()).records.single.hasPhoto, isFalse);
+    final remaining = await db
+        .customSelect('SELECT COUNT(*) AS n FROM album_photos')
+        .getSingle();
+    expect(remaining.read<int>('n'), 1);
+  });
+
   test(
-    'Обложка из базы v1 переносится в альбом и остаётся редактируемой',
+    'Gym хранит разные недели, гардероб сохраняет фото при правке текста',
     () async {
-      final original = Uint8List.fromList([10, 20, 30]);
-      final row = Record(
-        id: 7,
-        kind: Kind.theatre,
-        title: 'Походы',
-        date: DateTime(2026, 9, 4),
-      );
-      final db = TempusDatabase(
-        NativeDatabase.memory(
-          setup: (db) {
-            db.execute(
-              'CREATE TABLE records (id INTEGER PRIMARY KEY, payload TEXT NOT NULL, photo TEXT)',
-            );
-            db.execute(
-              'CREATE TABLE settings (id INTEGER PRIMARY KEY, name TEXT NOT NULL, history TEXT NOT NULL)',
-            );
-            db.execute(
-              'INSERT INTO records (id, payload, photo) VALUES (?, ?, ?)',
-              [row.id, jsonEncode(row.toJson()), base64Encode(original)],
-            );
-            db.execute('PRAGMA user_version = 1');
-          },
-        ),
-      );
+      final db = TempusDatabase(NativeDatabase.memory());
       addTearDown(db.close);
-      expect((await db.read()).records.single.hasPhoto, isTrue);
-      final first = (await db.album(7)).single;
-      expect(first.isCover, isTrue);
-      expect(await db.albumImage(first.id), original);
-      expect(await db.photo(7), isNull);
-      final secondBytes = Uint8List.fromList([70, 71, 72]);
-      final thumb = Uint8List.fromList([77]);
-      await db.addPhoto(7, AlbumPhotoData(secondBytes, thumb));
-      final second = (await db.album(7)).last;
-      expect(second.isCover, isFalse);
-      await db.setCover(7, second.id);
-      expect(await db.cover(7), thumb);
-      expect(await db.albumImage(second.id), secondBytes);
-      await db.put(row);
-      expect((await db.album(7)).length, 2);
-      await db.removePhoto(7, second.id);
-      expect((await db.album(7)).single.isCover, isTrue);
-      await db.remove(7);
-      expect(await db.album(7), isEmpty);
-      expect(await db.albumImage(first.id), isNull);
+      final program = await db.gymExercises();
+      expect(program.length, 6);
+      final press = program.singleWhere(
+        (item) => item.title.contains('Армейский'),
+      );
+      await db.saveGymResult(
+        GymResult(0, press.id, DateTime(2026, 11, 16), 30000, [12, 10]),
+      );
+      await db.saveGymResult(
+        GymResult(0, press.id, DateTime(2026, 11, 23), 32000, [9, 8]),
+      );
+      await db.saveExercise(
+        GymExercise(press.id, press.title, DateTime.wednesday, 4, 10),
+      );
+      final updated = (await db.gymExercises()).singleWhere(
+        (item) => item.id == press.id,
+      );
+      expect(
+        (updated.weekday, updated.sets, updated.reps),
+        (DateTime.wednesday, 4, 10),
+      );
+      await db.archiveExercise(press.id);
+      expect(
+        (await db.gymExercises())
+            .singleWhere((item) => item.id == press.id)
+            .active,
+        isFalse,
+      );
+      final results = await db.gymResults();
+      expect(results.map((row) => row.weightGrams), [32000, 30000]);
+      expect(results.first.reps, [9, 8]);
+      final photo = Uint8List.fromList([11, 22, 33]);
+      await db.saveOutfit(
+        const Outfit(0, 'Вечер в театре', 'Театр', 'Пальто и часы'),
+        photo,
+      );
+      final outfit = (await db.outfits()).single;
+      await db.saveOutfit(
+        Outfit(outfit.id, outfit.title, 'Премьера', 'Шерстяное пальто'),
+        null,
+      );
+      expect((await db.outfits()).single.occasion, 'Премьера');
+      expect(await db.outfitPhoto(outfit.id), photo);
     },
   );
-
-  test('Пресет оригинала нейтрален, у JPEG определяется размер', () async {
-    expect(FilmLook.original.preview(.8), FilmLook.chestnut.preview(0));
-    expect(FilmLook.bronze.preview(.8), isNot(FilmLook.chestnut.preview(.8)));
-    final asset = await rootBundle.load('assets/tempus-palace.jpg');
-    final dimensions = jpegDimensions(
-      asset.buffer.asUint8List(asset.offsetInBytes, asset.lengthInBytes),
-    );
-    expect(dimensions, (1440, 960));
-    expect(jpegDimensions(Uint8List.fromList([255, 216, 255, 192, 0])), isNull);
-  });
 
   test('Цель добавляет план по сроку и считает по дате каждой отметки', () {
     final goal = Record(
@@ -294,20 +334,12 @@ void main() {
     await tester.tap(find.widgetWithText(NavigationDestination, 'Летопись'));
     await tester.pumpAndSettle();
     expect(find.text('Вечер в театре'), findsOneWidget);
-    final cameraButton = find.widgetWithText(FilledButton, 'Открыть камеру');
-    expect(cameraButton.hitTestable(), findsOneWidget);
-    await tester.tap(cameraButton);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Камера TEMPUS'), findsOneWidget);
-    Navigator.of(tester.element(find.text('Камера TEMPUS'))).pop();
-    await tester.pumpAndSettle();
+    expect(find.text('Открыть камеру'), findsNothing);
     await tester.tap(find.text('Вечер в театре'));
     await tester.pumpAndSettle();
-    expect(find.text('Фотоальбом'), findsOneWidget);
-    expect(find.text('Добавить фото'), findsOneWidget);
-    expect(find.text('Снять'), findsOneWidget);
-    Navigator.of(tester.element(find.text('Фотоальбом'))).pop();
+    expect(find.text('Выбрать фотообложку'), findsOneWidget);
+    expect(find.text('Фотоальбом'), findsNothing);
+    Navigator.of(tester.element(find.text('Выбрать фотообложку'))).pop();
     await tester.pumpAndSettle();
     expect(find.text('Дневник'), findsNothing);
     await tester.tap(find.widgetWithText(NavigationDestination, 'Прогресс'));
@@ -377,6 +409,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Минутное дело'), findsOneWidget);
     expect(find.textContaining('08:07–08:08'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Минутное дело'))).pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Сегодня'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Gym'));
+    await tester.tap(find.text('Gym'));
+    await tester.pumpAndSettle();
+    expect(find.text('Добавить упражнение'), findsOneWidget);
+    expect(find.text('Понедельник'), findsOneWidget);
+    expect(find.text('Подтягивания'), findsOneWidget);
+    await tester.tap(find.byTooltip('Записать результат').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Результат тренировки'), findsOneWidget);
+    expect(find.text('Вес, кг'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Вес, кг'))).pop();
+    await tester.pumpAndSettle();
+    router.go('/today');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Гардероб'));
+    await tester.tap(find.text('Гардероб'));
+    await tester.pumpAndSettle();
+    expect(find.text('Добавить образ'), findsOneWidget);
+    await tester.tap(find.text('Добавить образ'));
+    await tester.pumpAndSettle();
+    expect(find.text('Выбрать фото'), findsOneWidget);
+    expect(find.text('Куда'), findsOneWidget);
+    expect(find.text('Как сочетать'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 }

@@ -1,12 +1,11 @@
 import 'dart:convert';
-import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'design.dart';
+import 'photo_selection.dart';
 import 'records.dart';
 import 'store.dart';
 
@@ -82,6 +81,7 @@ class _EditorState extends ConsumerState<_Editor> {
   late Set<int> _days = {...?widget.record?.weekdays};
   late int? _reminder = widget.record?.reminder;
   String? _photo;
+  bool _clearCover = false;
   bool _busy = false;
   @override
   void dispose() {
@@ -140,8 +140,9 @@ class _EditorState extends ConsumerState<_Editor> {
           weekdays: _kind == Kind.habit ? _days : {},
           amount: _kind.isMoney ? _minorUnits(_amount.text)! : 0,
           reminder: reminder,
-          photo: !_kind.isPlan && !_kind.isMoney ? _photo : null,
+          photo: _kind.isArchive ? _photo : null,
         ),
+        clearCover: _clearCover,
       );
       if (!mounted) return;
       if (!permitted) {
@@ -173,20 +174,15 @@ class _EditorState extends ConsumerState<_Editor> {
   Future<void> _pickPhoto() async {
     setState(() => _busy = true);
     try {
-      final result = await FilePicker.platform.pickFiles(type: FileType.image);
-      if (!mounted || result == null) return;
-      final file = result.files.single;
-      if (file.size > photoLimit) {
-        notify(context, 'Максимальный размер фото — 15 МБ');
-        return;
+      final bytes = await pickLocalPhoto();
+      if (mounted && bytes != null) {
+        setState(() {
+          _photo = base64Encode(bytes);
+          _clearCover = false;
+        });
       }
-      final path = file.path;
-      if (path == null) throw const FileSystemException('Photo is unavailable');
-      final bytes = await File(path).readAsBytes();
-      if (bytes.isEmpty || bytes.length > photoLimit) {
-        throw const FormatException('Unsupported image size');
-      }
-      if (mounted) setState(() => _photo = base64Encode(bytes));
+    } on FormatException catch (error) {
+      if (mounted) notify(context, error.message);
     } catch (_) {
       if (mounted) notify(context, 'Не удалось открыть фото');
     } finally {
@@ -228,6 +224,12 @@ class _EditorState extends ConsumerState<_Editor> {
   Widget build(BuildContext context) {
     final reminder = _reminder;
     final photo = _photo;
+    final existingCover = widget.record?.hasPhoto == true && !_clearCover;
+    final displayedCover = photo != null
+        ? base64Decode(photo)
+        : existingCover
+        ? ref.watch(archiveCoverProvider(widget.record!.id)).valueOrNull
+        : null;
     return PopScope(
       canPop: !_busy,
       child: Scaffold(
@@ -514,12 +516,12 @@ class _EditorState extends ConsumerState<_Editor> {
                               ),
                           ],
                         ),
-                      if (_kind.isArchive && widget.record == null) ...[
-                        if (photo != null)
+                      if (_kind.isArchive) ...[
+                        if (displayedCover != null)
                           ClipRRect(
                             borderRadius: BorderRadius.circular(13),
                             child: Image.memory(
-                              base64Decode(photo),
+                              displayedCover,
                               height: 230,
                               fit: BoxFit.cover,
                               cacheWidth: 1080,
@@ -535,17 +537,20 @@ class _EditorState extends ConsumerState<_Editor> {
                                 onPressed: _busy ? null : _pickPhoto,
                                 icon: const Icon(Icons.photo_outlined),
                                 label: Text(
-                                  photo == null
-                                      ? 'Выбрать фотообложку'
-                                      : 'Заменить обложку',
+                                  photo != null || existingCover
+                                      ? 'Заменить обложку'
+                                      : 'Выбрать фотообложку',
                                 ),
                               ),
                             ),
-                            if (photo != null)
+                            if (photo != null || existingCover)
                               IconButton(
                                 onPressed: _busy
                                     ? null
-                                    : () => setState(() => _photo = null),
+                                    : () => setState(() {
+                                        _photo = null;
+                                        _clearCover = true;
+                                      }),
                                 tooltip: 'Убрать обложку',
                                 icon: const Icon(Icons.close),
                               ),
